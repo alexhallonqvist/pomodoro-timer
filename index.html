@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pomodoro</title>
+<style>
+  :root {
+    --bg: #1e1b2e;
+    --bg-focus: #2a1b2e;
+    --bg-break: #1b2a2e;
+    --accent: #ff6b6b;
+    --accent-break: #4ecdc4;
+    --text: #f5f3f7;
+    --muted: #a89fb5;
+    --ring-track: rgba(255,255,255,0.08);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    transition: background 0.6s ease;
+    overflow: hidden;
+  }
+  body.mode-focus { background: var(--bg-focus); }
+  body.mode-break { background: var(--bg-break); }
+
+  .app {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    gap: 20px;
+  }
+
+  .mode-label {
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  body.mode-focus .mode-label { color: var(--accent); }
+  body.mode-break .mode-label { color: var(--accent-break); }
+
+  .ring-wrap {
+    position: relative;
+    width: min(320px, 70vw);
+    height: min(320px, 70vw);
+  }
+  svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  circle.track { fill: none; stroke: var(--ring-track); stroke-width: 10; }
+  circle.progress {
+    fill: none;
+    stroke-width: 10;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke 0.6s ease;
+  }
+  body.mode-focus circle.progress { stroke: var(--accent); }
+  body.mode-break circle.progress { stroke: var(--accent-break); }
+
+  .time {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: clamp(40px, 12vw, 64px);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+
+  .controls {
+    display: flex;
+    gap: 14px;
+  }
+  button {
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    border: none;
+    border-radius: 999px;
+    padding: 12px 26px;
+    cursor: pointer;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+    color: var(--text);
+    background: rgba(255,255,255,0.08);
+  }
+  button:hover { transform: translateY(-2px); }
+  button:active { transform: translateY(0); }
+  button.primary {
+    background: var(--accent);
+    color: #201626;
+  }
+  body.mode-break button.primary { background: var(--accent-break); }
+
+  .settings {
+    display: flex;
+    gap: 24px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .settings label {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .settings input {
+    width: 60px;
+    text-align: center;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 14px;
+    padding: 6px 4px;
+    font-family: inherit;
+  }
+  .settings input:focus { outline: 2px solid var(--accent); }
+
+  .sessions {
+    color: var(--muted);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.15);
+  }
+  .dot.filled { background: var(--accent); }
+</style>
+</head>
+<body class="mode-focus">
+<div class="app">
+  <div class="mode-label" id="modeLabel">Enfoque</div>
+
+  <div class="ring-wrap">
+    <svg viewBox="0 0 120 120">
+      <circle class="track" cx="60" cy="60" r="52"></circle>
+      <circle class="progress" id="progressRing" cx="60" cy="60" r="52"></circle>
+    </svg>
+    <div class="time" id="timeDisplay">25:00</div>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="startBtn">Iniciar</button>
+    <button id="resetBtn">Reiniciar</button>
+  </div>
+
+  <div class="sessions" id="sessionDots"></div>
+
+  <div class="settings">
+    <label>Enfoque (min)
+      <input type="number" id="focusInput" min="1" max="90" value="25">
+    </label>
+    <label>Descanso (min)
+      <input type="number" id="breakInput" min="1" max="30" value="5">
+    </label>
+  </div>
+</div>
+
+<audio id="dingSound" preload="auto"></audio>
+
+<script>
+(function () {
+  const state = {
+    mode: 'focus',        // 'focus' | 'break'
+    running: false,
+    remaining: 25 * 60,
+    total: 25 * 60,
+    sessionsCompleted: 0,
+    intervalId: null,
+  };
+
+  const timeDisplay = document.getElementById('timeDisplay');
+  const modeLabel = document.getElementById('modeLabel');
+  const startBtn = document.getElementById('startBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const focusInput = document.getElementById('focusInput');
+  const breakInput = document.getElementById('breakInput');
+  const sessionDots = document.getElementById('sessionDots');
+  const progressRing = document.getElementById('progressRing');
+  const body = document.body;
+
+  const RADIUS = 52;
+  const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+  progressRing.style.strokeDasharray = CIRCUMFERENCE;
+
+  function formatTime(seconds) {
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+    return m + ':' + s;
+  }
+
+  function updateDisplay() {
+    timeDisplay.textContent = formatTime(state.remaining);
+    const fraction = state.total > 0 ? state.remaining / state.total : 0;
+    const offset = CIRCUMFERENCE * (1 - fraction);
+    progressRing.style.strokeDashoffset = offset;
+    document.title = formatTime(state.remaining) + ' — ' + (state.mode === 'focus' ? 'Enfoque' : 'Descanso');
+  }
+
+  function renderDots() {
+    sessionDots.innerHTML = '';
+    for (let i = 0; i < 4; i++) {
+      const dot = document.createElement('div');
+      dot.className = 'dot' + (i < (state.sessionsCompleted % 4) ? ' filled' : '');
+      sessionDots.appendChild(dot);
+    }
+    const cyclesDone = Math.floor(state.sessionsCompleted / 4);
+    const label = cyclesDone > 0
+      ? state.sessionsCompleted + ' sesiones (' + cyclesDone + ' ciclo' + (cyclesDone > 1 ? 's' : '') + ')'
+      : state.sessionsCompleted + ' sesiones completadas';
+    sessionDots.setAttribute('aria-label', label);
+  }
+
+  function playChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = ctx.currentTime;
+      [880, 1320].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0, now + i * 0.18);
+        gain.gain.linearRampToValueAtTime(0.2, now + i * 0.18 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.18 + 0.5);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now + i * 0.18);
+        osc.stop(now + i * 0.18 + 0.55);
+      });
+    } catch (e) { /* audio not available */ }
+  }
+
+  function setMode(mode) {
+    state.mode = mode;
+    body.classList.toggle('mode-focus', mode === 'focus');
+    body.classList.toggle('mode-break', mode === 'break');
+    modeLabel.textContent = mode === 'focus' ? 'Enfoque' : 'Descanso';
+    const minutes = mode === 'focus'
+      ? parseInt(focusInput.value, 10) || 25
+      : parseInt(breakInput.value, 10) || 5;
+    state.total = minutes * 60;
+    state.remaining = state.total;
+    updateDisplay();
+  }
+
+  function tick() {
+    state.remaining--;
+    if (state.remaining <= 0) {
+      playChime();
+      if (state.mode === 'focus') {
+        state.sessionsCompleted++;
+        renderDots();
+        setMode('break');
+      } else {
+        setMode('focus');
+      }
+      updateDisplay();
+      return;
+    }
+    updateDisplay();
+  }
+
+  function start() {
+    if (state.running) return;
+    state.running = true;
+    startBtn.textContent = 'Pausar';
+    state.intervalId = setInterval(tick, 1000);
+  }
+
+  function pause() {
+    state.running = false;
+    startBtn.textContent = 'Continuar';
+    clearInterval(state.intervalId);
+  }
+
+  function reset() {
+    pause();
+    startBtn.textContent = 'Iniciar';
+    setMode('focus');
+  }
+
+  startBtn.addEventListener('click', () => {
+    if (state.running) pause();
+    else start();
+  });
+
+  resetBtn.addEventListener('click', reset);
+
+  [focusInput, breakInput].forEach(input => {
+    input.addEventListener('change', () => {
+      if (!state.running) {
+        setMode(state.mode);
+      }
+    });
+  });
+
+  renderDots();
+  setMode('focus');
+})();
+</script>
+</body>
+</html>
