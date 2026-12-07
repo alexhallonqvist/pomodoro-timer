@@ -1,0 +1,11 @@
+{
+  "name": "pomodoro-timer",
+  "install": "[ ! -d '/agent/repos/pomodoro-timer' ] || cd '/agent/repos/pomodoro-timer' || exit $?\ntest -f index.html",
+  "start": "[ ! -d '/agent/repos/pomodoro-timer' ] || cd '/agent/repos/pomodoro-timer' || exit $?\nexec python3 -m http.server 3000 --bind 0.0.0.0",
+  "ports": [
+    {
+      "name": "web",
+      "port": 3000
+    }
+  ]
+}
